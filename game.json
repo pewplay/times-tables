@@ -1,0 +1,68 @@
+{
+  "$schema": "https://raw.githubusercontent.com/pewplay/pewplay/main/schema/game.schema.json",
+  "title": "Times Tables",
+  "description": "Practise multiplication tables from 2 to 12 on a squared-paper notebook, with a 60-second race mode. Free maths game in your browser.",
+  "about": "Times Tables is a friendly multiplication trainer laid out on a school desk. Each question is written in blue pen on a squared-paper notebook, and you type the answer on the chunky keys of an old calculator. The answer is checked as soon as you have typed enough digits, so a good rhythm comes quickly.\n\nWhen you get one wrong, the notebook does not just show the right number. It crosses out your answer, writes the correction in red and draws the multiplication as rows of dots, so seven times six really looks like seven rows of six. Every five right answers in a row earns a gold star.\n\nChoose a single table from 2 to 12 or mix them all. Practice mode gives you twenty questions with no clock, and the final screen lists the facts that tripped you up. Race mode gives you sixty seconds to answer as many as you can, and your best scores are saved for every table.",
+  "howToPlay": "Read the multiplication in the notebook and type the answer on the keypad. It is checked automatically once you type enough digits. Practice has twenty questions; Race lasts sixty seconds.",
+  "controls": [
+    {
+      "input": "Tap the keys",
+      "action": "Type the answer"
+    },
+    {
+      "input": "Number keys",
+      "action": "Type with the keyboard"
+    },
+    {
+      "input": "Backspace",
+      "action": "Delete a digit"
+    },
+    {
+      "input": "Enter",
+      "action": "Confirm or skip to the next question"
+    },
+    {
+      "input": "Esc / P",
+      "action": "Pause"
+    }
+  ],
+  "tips": [
+    "Start with one table at a time, then try Mixed.",
+    "Swap the numbers if it helps: 8 × 3 is the same as 3 × 8.",
+    "Look at the dot pictures after a mistake: they show why the answer works.",
+    "The end screen lists the facts to practise next."
+  ],
+  "faq": [
+    {
+      "question": "Is Times Tables free to play?",
+      "answer": "Yes. Times Tables is free and runs in your browser, with no download or account."
+    },
+    {
+      "question": "Which tables are included?",
+      "answer": "Every table from 2 to 12, each one on its own or all of them mixed together."
+    },
+    {
+      "question": "Is it suitable for children?",
+      "answer": "Yes. It is designed for practising multiplication at school age, with no ads inside the game and no time pressure in Practice mode."
+    }
+  ],
+  "category": "Educational",
+  "tags": [
+    "math",
+    "multiplication",
+    "times tables",
+    "educational",
+    "kids"
+  ],
+  "author": "PewPlay",
+  "playMode": "SinglePlayer",
+  "orientation": "any",
+  "cover": "cover.jpg",
+  "screenshots": [
+    "screenshots/1.jpg",
+    "screenshots/2.jpg",
+    "screenshots/3.jpg"
+  ],
+  "added": "2026-12-01",
+  "draft": false
+}

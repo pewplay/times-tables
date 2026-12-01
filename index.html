@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Times Tables</title>
+  <link rel="stylesheet" href="style.css">
+  <style>:root { --bg: #2b3a2e; --accent: #e0533d; }</style>
+</head>
+<body>
+  <main id="game-container">
+    <canvas id="game" aria-label="Times Tables game area"></canvas>
+
+    <div class="topbar">
+      <button id="pause-btn" class="icon-btn" type="button" aria-label="Pause"></button>
+      <button id="mute-btn" class="icon-btn" type="button" aria-label="Mute"></button>
+    </div>
+
+    <!-- Menu / pausa / fine partita -->
+    <div id="overlay" class="overlay">
+      <div class="overlay-content">
+        <h1 id="overlay-title"></h1>
+        <p id="overlay-text"></p>
+        <div id="overlay-choices"></div>
+        <div id="overlay-buttons"></div>
+      </div>
+    </div>
+  </main>
+
+  <!-- Percorsi SEMPRE relativi: il gioco viene pubblicato in /<nome-repo>/play/ -->
+  <script>window.PP_INFO = {"howToPlay": "Read the multiplication in the notebook and type the answer on the keypad. It is checked automatically once you type enough digits. Practice has twenty questions; Race lasts sixty seconds.", "controls": [{"input": "Tap the keys", "action": "Type the answer"}, {"input": "Number keys", "action": "Type with the keyboard"}, {"input": "Backspace", "action": "Delete a digit"}, {"input": "Enter", "action": "Confirm or skip to the next question"}, {"input": "Esc / P", "action": "Pause"}], "tips": ["Start with one table at a time, then try Mixed.", "Swap the numbers if it helps: 8 × 3 is the same as 3 × 8.", "Look at the dot pictures after a mistake: they show why the answer works.", "The end screen lists the facts to practise next."]};</script>
+  <script src="kit.js"></script>
+  <script src="art.js"></script>
+  <script src="game.js"></script>
+</body>
+</html>
