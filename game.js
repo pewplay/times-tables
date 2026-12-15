@@ -1,259 +1,928 @@
-// ================================================================
-//  TIMES TABLES — PewPlay
-//  @bg #2b3a2e
-//  @accent #e0533d
-//  @files art.js
-//  Tabelline su un quaderno a quadretti appoggiato sul banco: la
-//  domanda è scritta a penna, si risponde con la tastierina di una
-//  vecchia calcolatrice. Se sbagli, il quaderno disegna la tabellina
-//  come schieramento di puntini per capire il perché.
-// ================================================================
+/* Times Tables by PewPlay — original code, art and sounds.
+   On your own is the original game: Practice (20 questions, no clock)
+   or Race (60 seconds) on a squared-paper notebook, one table from
+   2 to 12 or Mixed, answers checked automatically as you type,
+   mistakes crossed out in red and drawn as rows of dots, a gold star
+   every five right in a row, tricky facts listed at the end.
+   Races (vs Computer, 2 players split screen, Online) run 60 seconds
+   on the very same questions from a common seed; most right wins,
+   ties broken by accuracy then best streak.
+   Online is real time: pewplay-net.js carries right/wrong, your own
+   runner moves in the same frame as the keypress, the rival runner is
+   extrapolated by velocity x message age (capped), and the host
+   arbitrates the final result from both scores. */
 (function () {
   'use strict';
-  const { clamp, sfx, store, lerp, rand } = PP;
-  const A = PP.art;
-  const GAME_ID = 'times-tables';
-  const HAND = "'Segoe Print', 'Bradley Hand', 'Comic Sans MS', 'Chalkboard SE', cursive";
-  const TABLES = ['Mixed', '2', '3', '4', '5', '6', '7', '8', '9', '10', '11', '12'];
 
-  let table = 0, mode = 0, frozen = false, auto = false;
-  let G = null, geo = {}, keys = [];
+  var TABLES = ['Mixed', '2', '3', '4', '5', '6', '7', '8', '9', '10', '11', '12'];
+  var LEVEL_NAMES = ['Easy', 'Normal', 'Hard'];
+  var ROUND_MS = 60000;
+  var PRACTICE_Q = 20;
+  /* CPU think time / error chance per level (calibrated in simulation,
+     Mixed, 4000 races each: mean right about 11 / 16 / 21) */
+  var CPU_TIME = [3.6, 2.6, 1.95];
+  var CPU_ERR = [0.18, 0.11, 0.07];
 
-  function makeQ(prev) {
-    let a, b;
+  /* ---------- storage: old keys kept, same formats ---------- */
+  function sget(key, fb) {
+    try {
+      var v = localStorage.getItem('times-tables:' + key);
+      return v === null ? fb : JSON.parse(v);
+    } catch (e) { return fb; }
+  }
+  function sset(key, v) {
+    try { localStorage.setItem('times-tables:' + key, JSON.stringify(v)); } catch (e) {}
+  }
+  var table = sget('table', 0) | 0;      /* 0 = Mixed, 1..11 = table 2..12 */
+  var soloMode = sget('mode', 0) | 0;   /* 0 = Practice, 1 = Race */
+  var level = sget('level', 1) | 0;
+  var muted = !!sget('muted', false);
+  if (table < 0 || table > 11) table = 0;
+  if (soloMode < 0 || soloMode > 1) soloMode = 0;
+  if (level < 0 || level > 2) level = 1;
+
+  /* ---------- dom ---------- */
+  function $(id) { return document.getElementById(id); }
+  var hud = $('hud'), stage = $('stage'), startScr = $('start'), overlay = $('overlay');
+  var hudMode = $('hud-mode'), hudTime = $('hud-time'), hudScore = $('hud-score'), pingEl = $('ping');
+  var track = $('track'), boardsEl = $('boards'), resultEl = $('result'), hintEl = $('hint');
+  var timefill = $('timefill'), countdownEl = $('countdown');
+  var runnerYou = $('runner-you'), runnerRival = $('runner-rival');
+  var nameYou = $('name-you'), nameRival = $('name-rival');
+  var scoreYou = $('score-you'), scoreRival = $('score-rival');
+  var ovTitle = $('ov-title'), ovName = $('ov-name'), ovText = $('ov-text');
+  var ovPrimary = $('ov-primary'), ovSecondary = $('ov-secondary');
+  var reduced = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+  /* ---------- sound (WebAudio, from code) ---------- */
+  var AC = null;
+  function beep(freq, dur, type, vol, when) {
+    if (muted) return;
+    try {
+      AC = AC || new (window.AudioContext || window.webkitAudioContext)();
+      if (AC.state === 'suspended') AC.resume();
+      var t = AC.currentTime + (when || 0);
+      var o = AC.createOscillator(), g = AC.createGain();
+      o.type = type || 'sine'; o.frequency.value = freq;
+      g.gain.setValueAtTime(vol || 0.05, t);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+      o.connect(g); g.connect(AC.destination);
+      o.start(t); o.stop(t + dur + 0.02);
+    } catch (e) {}
+  }
+  function sndKey(d) { beep(800 + d * 40, 0.03, 'square', 0.04); }
+  function sndGood() { beep(880, 0.08, 'triangle', 0.12); beep(1320, 0.12, 'triangle', 0.08, 0.05); }
+  function sndStar() { [1046, 1318, 1568].forEach(function (f, i) { beep(f, 0.16, 'triangle', 0.07, i * 0.09); }); }
+  function sndBad() { beep(200, 0.25, 'sawtooth', 0.07); }
+  function sndCount(go) { beep(go ? 990 : 440, go ? 0.3 : 0.12, 'sine', 0.06); }
+  function sndEnd(win) {
+    (win ? [659, 880, 1174] : [392, 330, 262]).forEach(function (f, i) { beep(f, 0.22, 'triangle', 0.055, i * 0.13); });
+  }
+
+  /* ---------- questions: original generator ---------- */
+  function mulberry32(seed) {
+    var a = seed >>> 0;
+    return function () {
+      a |= 0; a = (a + 0x6D2B79F5) | 0;
+      var t = Math.imul(a ^ (a >>> 15), 1 | a);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  }
+  function makeQ(rand, tableIdx, prev) {
+    var a, b;
     do {
-      a = table ? table + 1 : 2 + Math.floor(Math.random() * 11);
-      b = 1 + Math.floor(Math.random() * 12);
-      if (Math.random() < 0.5 && !table) [a, b] = [b, a];
+      a = tableIdx ? tableIdx + 1 : 2 + Math.floor(rand() * 11);
+      b = 1 + Math.floor(rand() * 12);
+      if (rand() < 0.5 && !tableIdx) { var t = a; a = b; b = t; }
     } while (prev && prev.a === a && prev.b === b);
-    return { a, b, ans: a * b };
+    return { a: a, b: b, ans: a * b };
   }
-  function newGame() {
-    G = { q: makeQ(), typed: '', done: 0, right: 0, streak: 0, bestStreak: 0, time: mode === 1 ? 60 : 0, total: mode === 0 ? 20 : Infinity, fb: null, fbT: 0, history: [], over: false, wrongs: {}, stars: [] };
-  }
-  function prep() { newGame(); }
-  function start() { prep(); store.set('played', store.get('played', 0) + 1); }
-
-  function type(d) {
-    if (G.fb || G.over) return;
-    if (G.typed.length >= 3) return;
-    G.typed += d; sfx.tone(800 + +d * 40, 0.03, 'square', 0.04);
-    // risposta automatica quando ha le cifre giuste
-    if (G.typed.length >= String(G.q.ans).length) submit();
-  }
-  function back() { if (!G.fb) { G.typed = G.typed.slice(0, -1); sfx.tone(400, 0.03, 'square', 0.03); } }
-  function submit() {
-    if (!G.typed || G.fb) return;
-    const ok = +G.typed === G.q.ans;
-    G.done++; G.history.push({ ...G.q, typed: G.typed, ok });
-    if (ok) {
-      G.right++; G.streak++; G.bestStreak = Math.max(G.bestStreak, G.streak);
-      G.fb = { ok: true }; G.fbT = 0.55; sfx.tone(880, 0.08, 'triangle', 0.12); sfx.tone(1320, 0.12, 'triangle', 0.08);
-      if (G.streak % 5 === 0) { G.stars.push({ t: 0 }); sfx.win(); }
-    } else {
-      G.streak = 0; const k = `${Math.min(G.q.a, G.q.b)}×${Math.max(G.q.a, G.q.b)}`; G.wrongs[k] = (G.wrongs[k] || 0) + 1;
-      G.fb = { ok: false }; G.fbT = mode === 1 ? 1.6 : 2.6; sfx.tone(200, 0.25, 'sawtooth', 0.07);
-    }
-  }
-  function nextQ() {
-    G.fb = null; G.typed = '';
-    if (G.done >= G.total) return finish();
-    G.q = makeQ(G.q);
-  }
-  function finish() {
-    G.over = true;
-    const k = `best${mode}${table}`, best = store.get(k, 0), val = mode === 1 ? G.right : Math.round(G.right / G.done * 100), rec = val > best; if (rec) store.set(k, val);
-    store.set('solved', store.get('solved', 0) + G.right);
-    PP.game.overDelay = 200; G.right >= G.done * 0.8 ? sfx.win() : sfx.lose();
-    const tricky = Object.entries(G.wrongs).sort((a, b) => b[1] - a[1]).slice(0, 3).map(e => e[0]).join(', ');
-    PP.result({ title: val === 100 && mode === 0 ? 'Full marks!' : mode === 1 ? 'Time’s up!' : 'Page complete', score: mode === 1 ? G.right : `${val}%`, label: mode === 1 ? 'correct in 60 s' : 'correct', record: rec && best > 0,
-      stats: [{ label: 'Right', value: `${G.right}/${G.done}` }, { label: 'Best streak', value: G.bestStreak }], text: tricky ? `Practise: ${tricky}` : '' });
+  /* race questions: one seeded sequence, identical for both sides */
+  function raceQuestions(seed, tableIdx, n) {
+    var rand = mulberry32(seed >>> 0), list = [], prev = null;
+    for (var i = 0; i < n; i++) { var q = makeQ(rand, tableIdx, prev); list.push(q); prev = q; }
+    return list;
   }
 
-  function update(dt) {
-    if (!G || frozen || G.over) return;
-    for (const s of G.stars) s.t += dt; G.stars = G.stars.filter(s => s.t < 1.4);
-    if (mode === 1) { G.time -= dt; if (G.time <= 0) { G.time = 0; G.fb = null; return finish(); } }
-    if (G.fb) { G.fbT -= dt; if (G.fbT <= 0) nextQ(); }
-    if (auto && !G.fb && Math.random() < dt * 3) { const s = String(Math.random() < 0.85 ? G.q.ans : G.q.ans + 1); type(s[G.typed.length] || '0'); }
-  }
+  /* ---------- state ---------- */
+  var R = null;
+  var room = null, net = null;
+  var paused = false;
+  var overlayAction = null;
 
-  // ── DISEGNO ─────────────────────────────────────
-  function layout() {
-    const W = PP.W, H = PP.H, land = W > H * 1.05;
-    if (land) {
-      const nh = Math.min(H - 60, 560), nw = Math.min(W * 0.55, nh * 1.15), kw = Math.min(W - nw - 90, nh * 0.62);
-      const total = nw + 40 + kw, x0 = (W - total) / 2;
-      geo = { W, H, land, note: { x: x0, y: (H - nh) / 2 + 14, w: nw, h: nh }, pad: { x: x0 + nw + 40, y: (H - nh * 0.92) / 2 + 14, w: kw, h: nh * 0.92 } };
-    } else {
-      const nw = Math.min(W - 24, 480), nh = Math.min(H * 0.46, nw * 1.0), kh = Math.min(H - nh - 100, nw * 1.15);
-      geo = { W, H, land, note: { x: (W - nw) / 2, y: 70, w: nw, h: nh }, pad: { x: (W - Math.min(nw, kh * 0.8)) / 2, y: 70 + nh + 16, w: Math.min(nw, kh * 0.8), h: kh } };
-    }
+  function tableName(idx) { return idx ? 'Table of ' + (idx + 1) : 'Mixed tables'; }
+  function isRace() { return R && (R.mode !== 'solo' || R.soloMode === 1); }
+
+  function newPlayer(name, cls) {
+    return {
+      name: name, cls: cls, idx: 0, typed: '', q: null, prevQ: null,
+      done: 0, right: 0, wrong: 0, streak: 0, bestStreak: 0,
+      fb: null, fbUntil: 0, history: [], wrongs: {}, starUntil: 0, els: null
+    };
   }
-  function desk(ctx) {
-    const { W, H } = geo;
-    ctx.fillStyle = '#8a5a30'; ctx.fillRect(0, 0, W, H);
-    ctx.fillStyle = A.pat(ctx, 'wood', { color: '#a36a38', scale: 1.1, rings: 0.15, warp: 0.25 }); ctx.fillRect(0, 0, W, H);
-    const g = ctx.createRadialGradient(W * 0.4, H * 0.3, 0, W / 2, H / 2, Math.max(W, H) * 0.8); g.addColorStop(0, 'rgba(255,240,200,.15)'); g.addColorStop(1, 'rgba(30,15,5,.5)');
-    ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
-    // matita sul banco
-    if (!geo.land) return;
-    const px = W - 60, py = H * 0.15 + 50;
-    ctx.save(); ctx.translate(px, py); ctx.rotate(1.2);
-    A.shadow(ctx, 4, 8, 90, 6, 0.3);
-    ctx.fillStyle = '#f2c230'; ctx.fillRect(-80, -6, 140, 12); ctx.fillStyle = 'rgba(0,0,0,.12)'; ctx.fillRect(-80, 2, 140, 4);
-    ctx.fillStyle = '#e8c9a0'; ctx.beginPath(); ctx.moveTo(60, -6); ctx.lineTo(84, 0); ctx.lineTo(60, 6); ctx.fill(); ctx.fillStyle = '#333'; ctx.beginPath(); ctx.moveTo(78, -1.8); ctx.lineTo(84, 0); ctx.lineTo(78, 1.8); ctx.fill();
-    ctx.fillStyle = '#b8b8b8'; ctx.fillRect(-92, -6, 12, 12); ctx.fillStyle = '#e88a9a'; ctx.beginPath(); ctx.roundRect(-104, -6, 14, 12, 4); ctx.fill();
-    ctx.restore();
-  }
-  function notebook(ctx) {
-    const n = geo.note;
-    ctx.save(); ctx.translate(n.x + n.w / 2, n.y + n.h / 2); ctx.rotate(-0.012);
-    const x = -n.w / 2, y = -n.h / 2, w = n.w, h = n.h;
-    ctx.shadowColor = 'rgba(30,15,5,.45)'; ctx.shadowBlur = 18; ctx.shadowOffsetY = 8;
-    ctx.fillStyle = '#c23a2a'; ctx.fillRect(x - 6, y - 6, w + 12, h + 12); ctx.shadowColor = 'transparent';
-    ctx.fillStyle = A.pat(ctx, 'leather', { color: '#b03424', scale: 0.5 }); ctx.fillRect(x - 6, y - 6, w + 12, h + 12);
-    ctx.fillStyle = '#fbfaf4'; ctx.fillRect(x, y, w, h);
-    ctx.fillStyle = A.pat(ctx, 'paper', { color: '#f8f6ee', scale: 0.6 }); ctx.globalAlpha = 0.6; ctx.fillRect(x, y, w, h); ctx.globalAlpha = 1;
-    // quadretti da 5 mm
-    const q = Math.max(14, Math.round(w / 26));
-    ctx.strokeStyle = 'rgba(80,130,190,.28)'; ctx.lineWidth = 1;
-    for (let gx = x + q; gx < x + w; gx += q) { ctx.beginPath(); ctx.moveTo(gx, y); ctx.lineTo(gx, y + h); ctx.stroke(); }
-    for (let gy = y + q; gy < y + h; gy += q) { ctx.beginPath(); ctx.moveTo(x, gy); ctx.lineTo(x + w, gy); ctx.stroke(); }
-    ctx.strokeStyle = 'rgba(210,60,60,.55)'; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.moveTo(x + q * 2.5, y); ctx.lineTo(x + q * 2.5, y + h); ctx.stroke();
-    // spirale
-    for (let sy = y + 14; sy < y + h - 6; sy += q * 1.2) { ctx.fillStyle = '#3a3a40'; ctx.beginPath(); ctx.arc(x + 8, sy, 3.5, 0, 7); ctx.fill(); ctx.strokeStyle = '#a8adb5'; ctx.lineWidth = 2.5; ctx.beginPath(); ctx.arc(x - 1, sy, 8, -1.2, 1.2); ctx.stroke(); }
-    // testo: domanda e risposta scritta a penna
-    const fs = Math.min(h * 0.18, w * 0.13), qy = y + h * 0.32, a = G.q.a, b = G.q.b;
-    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-    ctx.font = `700 ${fs}px ${HAND}`; ctx.fillStyle = '#1d3a8a';
-    const ans = G.typed || (G.fb ? '' : '?');
-    const qtxt = `${a} × ${b} = `;
-    const qw = ctx.measureText(qtxt).width, aw = ctx.measureText(ans || ' ').width, sx = -(qw + Math.max(aw, fs * 1.2)) / 2 + q;
-    ctx.textAlign = 'left'; ctx.fillText(qtxt, sx, qy);
-    ctx.fillStyle = G.fb ? (G.fb.ok ? '#1d7a3a' : '#c0281e') : '#1d3a8a';
-    ctx.globalAlpha = !G.typed && !G.fb ? 0.35 + Math.sin(PP.time * 5) * 0.2 : 1;
-    ctx.fillText(ans, sx + qw, qy); ctx.globalAlpha = 1;
-    if (G.fb && !G.fb.ok) {
-      // sbarra l'errore e scrive la correzione in rosso
-      ctx.strokeStyle = '#c0281e'; ctx.lineWidth = 3; ctx.beginPath(); ctx.moveTo(sx + qw - 4, qy + fs * 0.1); ctx.lineTo(sx + qw + aw + 4, qy - fs * 0.15); ctx.stroke();
-      ctx.font = `700 ${fs * 0.75}px ${HAND}`; ctx.fillStyle = '#c0281e'; ctx.fillText(String(G.q.ans), sx + qw + aw + 14, qy - fs * 0.45);
-      dots(ctx, a, b, x + q * 3, qy + fs * 0.8, w - q * 4, y + h - (qy + fs * 0.8) - q);
-    } else if (G.fb && G.fb.ok) {
-      ctx.strokeStyle = '#1d7a3a'; ctx.lineWidth = 4; ctx.beginPath(); ctx.moveTo(sx + qw + aw + 16, qy); ctx.lineTo(sx + qw + aw + 26, qy + 12); ctx.lineTo(sx + qw + aw + 48, qy - 18); ctx.stroke();
-    }
-    // righe precedenti in piccolo
-    if (!(G.fb && !G.fb.ok)) {
-      ctx.font = `600 ${fs * 0.42}px ${HAND}`; ctx.textAlign = 'left';
-      G.history.slice(-4).reverse().forEach((r, i) => {
-        const ly = qy + fs * 1.05 + i * fs * 0.55; if (ly > y + h - q) return;
-        ctx.fillStyle = r.ok ? 'rgba(29,58,138,.65)' : 'rgba(192,40,30,.7)';
-        ctx.fillText(`${r.a} × ${r.b} = ${r.typed}${r.ok ? '  ✓' : `  ✗ ${r.ans}`}`, x + q * 3.2, ly);
+  function buildBoard(p, pi) {
+    var board = document.createElement('div');
+    board.className = 'board ' + p.cls;
+    board.innerHTML =
+      '<div class="board-head"><span class="b-name"></span><span class="b-stat"></span><span class="b-score"></span></div>' +
+      '<div class="notebook">' +
+        '<div class="nb-head"><span class="nb-table"></span><span class="nb-prog"></span></div>' +
+        '<div class="question" aria-live="off"></div>' +
+        '<div class="feedback" aria-live="polite"></div>' +
+        '<div class="dots-wrap"><div class="dots" aria-hidden="true"></div><div class="dots-label"></div></div>' +
+        '<div class="history" aria-hidden="true"></div>' +
+        '<div class="star-pop" aria-hidden="true">★</div>' +
+      '</div>' +
+      '<div class="calc">' +
+        '<div class="lcd"><span class="streak"></span><span class="digits"></span></div>' +
+        '<div class="keypad"></div>' +
+      '</div>';
+    var pad = board.querySelector('.keypad');
+    ['7', '8', '9', '4', '5', '6', '1', '2', '3', 'del', '0', 'ok'].forEach(function (k) {
+      var btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'key' + (k === 'del' ? ' del' : k === 'ok' ? ' ok-key' : '');
+      btn.textContent = k === 'del' ? '⌫' : k === 'ok' ? 'OK' : k;
+      btn.setAttribute('aria-label', k === 'del' ? 'Delete digit' : k === 'ok' ? 'Confirm answer' : 'Digit ' + k);
+      btn.dataset.key = k;
+      var lastPointer = 0;
+      btn.addEventListener('pointerdown', function (e) {
+        e.preventDefault();
+        lastPointer = performance.now();
+        pressKey(pi, k);
       });
-    }
-    // intestazione
-    ctx.font = `600 ${Math.min(16, fs * 0.36)}px ${HAND}`; ctx.fillStyle = 'rgba(29,58,138,.7)'; ctx.textAlign = 'left';
-    ctx.fillText(table ? `Table of ${table + 1}` : 'Mixed tables', x + q * 3.2, y + q * 1.2);
-    ctx.textAlign = 'right'; ctx.fillText(mode === 1 ? `${Math.ceil(G.time)} s` : `${Math.min(G.done + 1, G.total)} / ${G.total}`, x + w - q, y + q * 1.2);
-    // stelline premio
-    for (const s of G.stars) { const k = PP.easeOut(Math.min(1, s.t * 3)); ctx.globalAlpha = Math.min(1, (1.4 - s.t) * 2); ctx.fillStyle = '#f2b632'; starShape(ctx, x + w - q * 2.5, y + h * 0.18, q * 1.4 * k); ctx.fill(); ctx.globalAlpha = 1; }
-    ctx.restore();
+      btn.addEventListener('click', function () {
+        if (performance.now() - lastPointer > 500) pressKey(pi, k);
+        btn.blur();
+      });
+      pad.appendChild(btn);
+    });
+    p.els = {
+      board: board,
+      name: board.querySelector('.b-name'),
+      stat: board.querySelector('.b-stat'),
+      score: board.querySelector('.b-score'),
+      nbTable: board.querySelector('.nb-table'),
+      nbProg: board.querySelector('.nb-prog'),
+      question: board.querySelector('.question'),
+      feedback: board.querySelector('.feedback'),
+      dotsWrap: board.querySelector('.dots-wrap'),
+      dots: board.querySelector('.dots'),
+      dotsLabel: board.querySelector('.dots-label'),
+      history: board.querySelector('.history'),
+      star: board.querySelector('.star-pop'),
+      streak: board.querySelector('.lcd .streak'),
+      digits: board.querySelector('.lcd .digits')
+    };
+    p.els.name.textContent = p.name;
+    return board;
   }
-  function starShape(ctx, x, y, s) { ctx.beginPath(); for (let k = 0; k < 10; k++) { const a = k * Math.PI / 5 - Math.PI / 2, r = k % 2 ? s * 0.45 : s; ctx.lineTo(x + Math.cos(a) * r, y + Math.sin(a) * r); } ctx.closePath(); }
-  function dots(ctx, a, b, x, y, w, h) {
-    // schieramento a × b: a righe da b puntini, raggruppati per 5
-    const cell = Math.min(w / (b + 2), h / (a + 1), 22), ox = x + (w - cell * b) / 2, oy = y + 4;
-    for (let r = 0; r < a; r++) for (let c = 0; c < b; c++) {
-      ctx.fillStyle = c % 10 < 5 ? 'rgba(29,58,138,.8)' : 'rgba(192,40,30,.75)';
-      ctx.beginPath(); ctx.arc(ox + c * cell + cell / 2 + (c >= 5 ? 2 : 0), oy + r * cell + cell / 2, cell * 0.32, 0, 7); ctx.fill();
+  function showPlayer(p) {
+    if (!p.els || !p.q) return;
+    var e = p.els, q = p.q;
+    e.nbTable.textContent = tableName(R.table);
+    e.nbProg.textContent = R.mode === 'solo' && R.soloMode === 0
+      ? Math.min(p.done + 1, PRACTICE_Q) + ' / ' + PRACTICE_Q
+      : p.right + ' correct';
+    var typedHtml;
+    if (p.fb && !p.fb.ok) {
+      typedHtml = '<span class="typed no">' + p.typed + '</span> <span class="correction">' + q.ans + '</span>';
+    } else if (p.fb && p.fb.ok) {
+      typedHtml = '<span class="typed ok">' + p.typed + '</span> <span class="typed ok">✓</span>';
+    } else if (p.typed) {
+      typedHtml = '<span class="typed">' + p.typed + '</span>';
+    } else {
+      typedHtml = '<span class="qmark">?</span>';
     }
-    ctx.font = `600 ${Math.max(11, cell * 0.6)}px ${HAND}`; ctx.fillStyle = 'rgba(29,58,138,.75)'; ctx.textAlign = 'left';
-    ctx.fillText(`${a} rows of ${b}`, ox + cell * b + 10, oy + Math.min(a, 3) * cell / 2);
+    e.question.innerHTML = q.a + ' × ' + q.b + ' = ' + typedHtml;
+    e.digits.textContent = p.typed;
+    e.streak.textContent = p.streak >= 2 ? 'STREAK ' + p.streak : '';
+    e.score.textContent = p.right + ' ✓';
+    e.stat.textContent = p.done + ' answered' + (p.wrong ? ' · ' + p.wrong + ' ✗' : '') +
+      (p.bestStreak >= 5 ? ' · best streak ' + p.bestStreak : '');
+    if (p.fb && !p.fb.ok) {
+      e.feedback.textContent = '✗ ' + q.a + ' × ' + q.b + ' = ' + q.ans;
+      e.feedback.className = 'feedback no';
+      var html = '';
+      for (var r = 0; r < q.a; r++) for (var c = 0; c < q.b; c++) {
+        html += '<i' + (c % 10 >= 5 ? ' class="alt"' : '') + '></i>';
+      }
+      e.dots.style.gridTemplateColumns = 'repeat(' + q.b + ', auto)';
+      e.dots.innerHTML = html;
+      e.dotsLabel.textContent = q.a + ' rows of ' + q.b + ' = ' + q.ans;
+      e.dotsWrap.classList.add('show');
+    } else if (p.fb && p.fb.ok) {
+      e.feedback.textContent = '✓ Correct' + (p.streak >= 2 ? ' · streak ' + p.streak : '');
+      e.feedback.className = 'feedback ok';
+      e.dotsWrap.classList.remove('show');
+    } else {
+      e.feedback.textContent = '';
+      e.feedback.className = 'feedback';
+      e.dotsWrap.classList.remove('show');
+    }
+    e.history.innerHTML = p.history.slice(-4).reverse().map(function (h) {
+      return '<div' + (h.ok ? '' : ' class="bad-line"') + '>' + h.a + ' × ' + h.b + ' = ' +
+        h.typed + (h.ok ? '  ✓' : '  ✗ ' + h.ans) + '</div>';
+    }).join('');
+    e.star.classList.toggle('show', elapsed() < p.starUntil);
   }
-  const KEYS = ['7', '8', '9', '4', '5', '6', '1', '2', '3', '⌫', '0', 'OK'];
-  function keypad(ctx) {
-    const p = geo.pad;
-    // calcolatrice in plastica beige con display LCD
-    ctx.save();
-    ctx.shadowColor = 'rgba(30,15,5,.5)'; ctx.shadowBlur = 18; ctx.shadowOffsetY = 8;
-    const bg = ctx.createLinearGradient(p.x, p.y, p.x + p.w, p.y + p.h); bg.addColorStop(0, '#4a4c52'); bg.addColorStop(1, '#2a2b30');
-    ctx.fillStyle = bg; ctx.beginPath(); ctx.roundRect(p.x, p.y, p.w, p.h, 18); ctx.fill(); ctx.restore();
-    ctx.strokeStyle = 'rgba(255,255,255,.12)'; ctx.lineWidth = 2; ctx.beginPath(); ctx.roundRect(p.x + 2, p.y + 2, p.w - 4, p.h - 4, 16); ctx.stroke();
-    const pad = p.w * 0.07, dh = p.h * 0.16;
-    ctx.fillStyle = '#1a1c18'; ctx.beginPath(); ctx.roundRect(p.x + pad - 3, p.y + pad - 3, p.w - pad * 2 + 6, dh + 6, 8); ctx.fill();
-    const lg = ctx.createLinearGradient(0, p.y + pad, 0, p.y + pad + dh); lg.addColorStop(0, '#9aa86a'); lg.addColorStop(1, '#7e8c50');
-    ctx.fillStyle = lg; ctx.beginPath(); ctx.roundRect(p.x + pad, p.y + pad, p.w - pad * 2, dh, 6); ctx.fill();
-    ctx.font = `700 ${dh * 0.62}px 'Courier New', monospace`; ctx.textAlign = 'right'; ctx.textBaseline = 'middle';
-    ctx.fillStyle = 'rgba(30,36,18,.13)'; ctx.fillText('888', p.x + p.w - pad - 10, p.y + pad + dh / 2 + 2);
-    ctx.fillStyle = '#1e2412'; ctx.fillText(G.typed || '', p.x + p.w - pad - 10, p.y + pad + dh / 2 + 2);
-    ctx.font = `700 ${dh * 0.2}px ${PP.FONT}`; ctx.textAlign = 'left'; ctx.fillText(G.streak >= 2 ? `STREAK ${G.streak}` : '', p.x + pad + 8, p.y + pad + dh * 0.25);
-    // tasti
-    const gx = p.x + pad, gy = p.y + pad * 1.6 + dh, gw = p.w - pad * 2, gh = p.y + p.h - pad - gy, kw = gw / 3, kh = gh / 4;
-    keys = [];
-    KEYS.forEach((k, i) => {
-      const c = i % 3, r = Math.floor(i / 3), x = gx + c * kw + 4, y = gy + r * kh + 4, w = kw - 8, h = kh - 8;
-      const pressed = G.pressKey === k && PP.time - G.pressT < 0.12;
-      const col = k === 'OK' ? '#e0533d' : k === '⌫' ? '#8a8d94' : '#eae4d4';
-      ctx.fillStyle = 'rgba(0,0,0,.5)'; ctx.beginPath(); ctx.roundRect(x, y + 4, w, h, 10); ctx.fill();
-      const kg = ctx.createLinearGradient(0, y, 0, y + h); kg.addColorStop(0, A.shade(col, 0.15)); kg.addColorStop(1, A.shade(col, -0.18));
-      ctx.fillStyle = kg; ctx.beginPath(); ctx.roundRect(x, y + (pressed ? 3 : 0), w, h - 2, 10); ctx.fill();
-      ctx.fillStyle = 'rgba(255,255,255,.35)'; ctx.beginPath(); ctx.roundRect(x + 5, y + 3 + (pressed ? 3 : 0), w - 10, h * 0.25, 6); ctx.fill();
-      PP.text(k, x + w / 2, y + h / 2 + (pressed ? 3 : 0), Math.min(h * 0.42, 30), k === 'OK' ? '#fff' : '#2a2620', 'center', 800);
-      keys.push({ x, y, w, h, k });
+  function nextQuestion(p) {
+    p.prevQ = p.q;
+    if (R.mode === 'solo') p.q = makeQ(Math.random, R.table, p.prevQ);
+    else p.q = R.questions[p.idx % R.questions.length];
+    p.typed = '';
+    p.fb = null;
+    showPlayer(p);
+  }
+  function elapsed() {
+    if (!R) return 0;
+    if (R.phase === 'run' || R.phase === 'wait') return performance.now() - R.startAt - R.pausedTotal;
+    return R.frozen || 0;
+  }
+  function accOf(p) { var n = p.right + p.wrong; return n ? p.right / n : 1; }
+  function trickyOf(p) {
+    return Object.keys(p.wrongs).sort(function (a, b) { return p.wrongs[b] - p.wrongs[a]; })
+      .slice(0, 3).join(', ');
+  }
+
+  function showStage(modeLabel, race, youLabel, rivalLabel) {
+    startScr.classList.add('hidden');
+    overlay.classList.add('hidden');
+    stage.classList.remove('hidden');
+    hud.classList.remove('hidden');
+    hudMode.textContent = modeLabel;
+    track.classList.toggle('hidden', !race);
+    timefill.parentElement.classList.toggle('hidden', !(R && isRace()));
+    if (race) { nameYou.textContent = youLabel; nameRival.textContent = rivalLabel; }
+    pingEl.classList.toggle('hidden', !(R && R.mode === 'online'));
+  }
+  function openMenu() {
+    paused = false;
+    leaveOnline();
+    R = null;
+    stage.classList.add('hidden');
+    hud.classList.add('hidden');
+    overlay.classList.add('hidden');
+    startScr.classList.remove('hidden');
+    updateRecord();
+  }
+  function updateRecord() {
+    var bits = [];
+    var bp = sget('best0' + table, 0), br = sget('best1' + table, 0);
+    if (bp) bits.push('Practice best (' + TABLES[table] + '): ' + bp + '%');
+    if (br) bits.push('Race best (' + TABLES[table] + '): ' + br);
+    var solved = sget('solved', 0);
+    if (solved) bits.push(solved + ' solved in total');
+    var w = sget('wins', 0);
+    if (w) bits.push(w + ' race' + (w === 1 ? '' : 's') + ' won');
+    $('record').textContent = bits.length ? bits.join(' · ') : 'Your records will live here.';
+  }
+  function showOverlay(eyebrow, name, text, primaryLabel, action) {
+    ovTitle.textContent = eyebrow;
+    ovName.textContent = name;
+    ovText.textContent = text;
+    ovPrimary.textContent = primaryLabel;
+    ovSecondary.textContent = 'Main menu';
+    overlayAction = action;
+    overlay.classList.remove('hidden');
+    ovPrimary.focus();
+  }
+  ovPrimary.addEventListener('click', function () { if (overlayAction) overlayAction(); });
+  ovSecondary.addEventListener('click', openMenu);
+
+  /* ---------- run setup ---------- */
+  function newRun(mode, tableIdx, seed) {
+    R = {
+      mode: mode, table: tableIdx, seed: seed || 0, soloMode: soloMode,
+      questions: mode === 'solo' ? null : raceQuestions(seed || 0, tableIdx, 240),
+      phase: 'count', startAt: 0, pausedTotal: 0, pauseStart: 0, frozen: 0,
+      players: [], cpu: null,
+      rivalRight: 0, rivalWrong: 0, rivalVel: 0, rivalAge: 0, rivalAt: 0, rivalShown: 0,
+      velWindow: [], lastSample: -1,
+      finSent: false, myFin: null, oppFin: null, resultShown: false,
+      againMe: false, againPeer: false, graceTimer: 0, waitShown: false, goSent: false
+    };
+    boardsEl.innerHTML = '';
+    boardsEl.className = mode === 'duo' ? 'duo' : '';
+    resultEl.textContent = '';
+    if (mode === 'duo') R.players = [newPlayer('● Player 1', 'p1'), newPlayer('■ Player 2', 'p2')];
+    else R.players = [newPlayer('● You', 'p1')];
+    R.players.forEach(function (p, i) {
+      boardsEl.appendChild(buildBoard(p, i));
+      nextQuestion(p);
+    });
+    if (mode === 'cpu') {
+      R.cpu = { idx: 0, right: 0, wrong: 0, streak: 0, bestStreak: 0, nextAt: 0 };
+    }
+    drawLanes();
+    updateHud();
+  }
+  function countdown(ms, done) {
+    R.phase = 'count';
+    countdownEl.classList.remove('hidden');
+    track.classList.remove('hidden');
+    var t0 = performance.now();
+    (function tick() {
+      if (!R || R.phase !== 'count') { countdownEl.classList.add('hidden'); return; }
+      var left = ms - (performance.now() - t0);
+      if (left <= 0) {
+        countdownEl.textContent = 'GO!';
+        sndCount(true);
+        setTimeout(function () { countdownEl.classList.add('hidden'); }, 450);
+        done();
+        return;
+      }
+      var n = Math.ceil(left / (ms / 3));
+      if (countdownEl.textContent !== String(n)) { countdownEl.textContent = n; sndCount(false); }
+      requestAnimationFrame(tick);
+    })();
+  }
+  function beginRun() {
+    R.phase = 'run';
+    R.startAt = performance.now();
+    R.pausedTotal = 0;
+    if (R.cpu) R.cpu.nextAt = cpuThinkMs(R.questions[0]);
+    sset('played', (sget('played', 0) | 0) + 1);
+    R.players.forEach(showPlayer);
+  }
+  function startSolo() {
+    sset('table', table); sset('mode', soloMode);
+    newRun('solo', table, 0);
+    showStage((soloMode ? 'Race · ' : 'Practice · ') + tableName(table), false);
+    hintEl.textContent = soloMode
+      ? 'As many as you can in 60 seconds. Enter confirms early, Esc pauses.'
+      : 'Twenty questions, no clock. A mistake is drawn as rows of dots.';
+    beginRun();
+  }
+  function startCpu() {
+    sset('table', table);
+    newRun('cpu', table, (Math.random() * 0x7fffffff) | 0);
+    showStage('vs Computer · ' + LEVEL_NAMES[level] + ' · ' + tableName(table), true,
+      '● You', '■ Bot ' + LEVEL_NAMES[level]);
+    hintEl.textContent = 'Same questions as the bot. Most right in 60 seconds wins!';
+    countdown(1950, beginRun);
+  }
+  function startDuo() {
+    sset('table', table);
+    newRun('duo', table, (Math.random() * 0x7fffffff) | 0);
+    showStage('2 players · ' + tableName(table), true, '● Player 1', '■ Player 2');
+    hintEl.textContent = 'Same questions on both calculators. Player 1: numpad · Player 2: number row.';
+    countdown(1950, beginRun);
+  }
+
+  /* ---------- typing (original rules) ---------- */
+  function pressKey(pi, k) {
+    if (!R || paused || R.phase !== 'run') return;
+    if (!overlay.classList.contains('hidden')) return;
+    var p = R.players[pi];
+    if (!p || !p.q) return;
+    if (p.fb) {
+      /* tapping during the correction moves on (original), except a
+         just-shown race correction keeps a beat so it can be read */
+      if (!p.fb.ok) p.fbUntil = Math.min(p.fbUntil, elapsed() + 50);
+      return;
+    }
+    if (k === 'del') {
+      p.typed = p.typed.slice(0, -1);
+      beep(400, 0.03, 'square', 0.03);
+      showPlayer(p);
+      return;
+    }
+    if (k === 'ok') { submit(p); return; }
+    if (p.typed.length >= 3) return;
+    p.typed += k;
+    sndKey(+k);
+    if (p.typed.length >= String(p.q.ans).length) submit(p);
+    else showPlayer(p);
+  }
+  function submit(p) {
+    if (!p.typed || p.fb) return;
+    var ok = +p.typed === p.q.ans;
+    p.done++;
+    p.history.push({ a: p.q.a, b: p.q.b, ans: p.q.ans, typed: p.typed, ok: ok });
+    var race = isRace();
+    if (ok) {
+      p.right++;
+      p.streak++;
+      p.bestStreak = Math.max(p.bestStreak, p.streak);
+      p.fb = { ok: true };
+      p.fbUntil = elapsed() + (race ? 450 : 550);
+      sndGood();
+      if (p.streak % 5 === 0) { p.starUntil = elapsed() + 1400; sndStar(); }
+    } else {
+      p.wrong++;
+      p.streak = 0;
+      var key = Math.min(p.q.a, p.q.b) + '×' + Math.max(p.q.a, p.q.b);
+      p.wrongs[key] = (p.wrongs[key] || 0) + 1;
+      p.fb = { ok: false };
+      p.fbUntil = elapsed() + (R.mode === 'solo' && R.soloMode === 0 ? 2600 : 1600);
+      sndBad();
+    }
+    showPlayer(p);          /* own runner/score move in the same frame */
+    drawLanes();
+    updateHud();
+  }
+  function advance(p) {
+    p.idx++;
+    if (R.mode === 'solo' && R.soloMode === 0 && p.done >= PRACTICE_Q) { finishRun(); return; }
+    nextQuestion(p);
+  }
+  document.addEventListener('keydown', function (e) {
+    if (e.key === 'Escape' || e.code === 'KeyP') {
+      if (R && (R.phase === 'run' || R.phase === 'count')) { togglePause(); e.preventDefault(); }
+      return;
+    }
+    if (e.code === 'KeyM') { toggleSound(); return; }
+    if (!R || R.phase !== 'run' || paused) return;
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    var numpad = /^Numpad(\d)$/.exec(e.code);
+    var digit = /^Digit(\d)$/.exec(e.code);
+    if (R.mode === 'duo') {
+      if (numpad) { pressKey(0, numpad[1]); e.preventDefault(); }
+      else if (digit) { pressKey(1, digit[1]); e.preventDefault(); }
+      else if (e.code === 'NumpadDecimal') { pressKey(0, 'del'); e.preventDefault(); }
+      else if (e.code === 'Backspace') { pressKey(1, 'del'); e.preventDefault(); }
+      else if (e.code === 'NumpadEnter') { pressKey(0, 'ok'); e.preventDefault(); }
+      else if (e.code === 'Enter') { pressKey(1, 'ok'); e.preventDefault(); }
+    } else {
+      if (numpad) { pressKey(0, numpad[1]); e.preventDefault(); }
+      else if (digit) { pressKey(0, digit[1]); e.preventDefault(); }
+      else if (e.code === 'Backspace') { pressKey(0, 'del'); e.preventDefault(); }
+      else if (e.code === 'Enter' || e.code === 'NumpadEnter') { pressKey(0, 'ok'); e.preventDefault(); }
+    }
+  });
+
+  /* ---------- cpu rival ---------- */
+  function gauss() { return (Math.random() + Math.random() + Math.random() - 1.5) / 1.5; }
+  function cpuThinkMs(q) {
+    var hard = 0.72 + (q.a + q.b) / 42;   /* bigger facts take longer */
+    return Math.max(600, CPU_TIME[level] * hard * Math.exp(gauss() * 0.36) * 1000);
+  }
+  function cpuErrChance(q) {
+    return CPU_ERR[level] + Math.max(0, q.a + q.b - 14) * 0.006;
+  }
+  function cpuStep(ms) {
+    var c = R.cpu;
+    while (ms >= c.nextAt && ms < ROUND_MS) {
+      var q = R.questions[c.idx % R.questions.length];
+      var ok = Math.random() >= cpuErrChance(q);
+      if (ok) {
+        c.right++;
+        c.streak++;
+        c.bestStreak = Math.max(c.bestStreak, c.streak);
+        c.nextAt += 450;                 /* same feedback beat as you */
+      } else {
+        c.wrong++;
+        c.streak = 0;
+        c.nextAt += 1600;
+      }
+      c.idx++;
+      c.nextAt += cpuThinkMs(R.questions[c.idx % R.questions.length]);
+    }
+  }
+
+  /* ---------- lanes / hud ---------- */
+  function laneX(right) {
+    var lane = runnerYou.parentElement;
+    var w = lane.clientWidth - 68;
+    return 34 + w * Math.max(0, Math.min(1, right / 30));
+  }
+  function drawLanes() {
+    if (!R || track.classList.contains('hidden')) return;
+    var you = R.players[0];
+    var rivalRight = R.mode === 'duo' ? R.players[1].right
+      : R.mode === 'cpu' ? (R.cpu ? R.cpu.right : 0)
+      : R.rivalShown;
+    var rivalScore = R.mode === 'duo' ? R.players[1].right
+      : R.mode === 'cpu' ? (R.cpu ? R.cpu.right : 0)
+      : R.rivalRight;
+    runnerYou.style.left = laneX(you.right) + 'px';
+    runnerRival.style.left = laneX(rivalRight) + 'px';
+    scoreYou.textContent = you.right;
+    scoreRival.textContent = rivalScore;
+  }
+  function updateHud() {
+    if (!R) return;
+    if (isRace()) {
+      var left = Math.max(0, ROUND_MS - elapsed());
+      hudTime.textContent = Math.ceil(left / 1000) + 's';
+      hudTime.classList.toggle('low', left < 10000 && R.phase === 'run');
+      timefill.style.width = (left / ROUND_MS * 100) + '%';
+      timefill.classList.toggle('low', left < 10000);
+    } else {
+      var p0 = R.players[0];
+      hudTime.textContent = Math.min(p0.done + 1, PRACTICE_Q) + ' / ' + PRACTICE_Q;
+      hudTime.classList.remove('low');
+    }
+    var p = R.players[0];
+    hudScore.textContent = R.mode === 'duo'
+      ? '● ' + R.players[0].right + ' · ■ ' + R.players[1].right
+      : p.right + ' correct' + (p.streak >= 2 ? ' · streak ' + p.streak : '');
+  }
+
+  /* ---------- finishing ---------- */
+  function statsLine(p) {
+    return p.right + ' correct · ' + Math.round(accOf(p) * 100) + '% accuracy · best streak ' + p.bestStreak;
+  }
+  function compare(a, b) {
+    /* a, b: {r, w, bs} — returns 1 if a wins, -1 if b wins, 0 tie */
+    if (a.r !== b.r) return a.r > b.r ? 1 : -1;
+    var aa = a.r + a.w ? a.r / (a.r + a.w) : 1;
+    var bb = b.r + b.w ? b.r / (b.r + b.w) : 1;
+    if (aa !== bb) return aa > bb ? 1 : -1;
+    if ((a.bs || 0) !== (b.bs || 0)) return (a.bs || 0) > (b.bs || 0) ? 1 : -1;
+    return 0;
+  }
+  function finOf(p) { return { r: p.right, w: p.wrong, bs: p.bestStreak }; }
+  function finishRun() {
+    if (R.phase === 'done' || R.phase === 'wait') return;
+    R.frozen = isRace() ? ROUND_MS : elapsed();
+    if (R.mode === 'solo') {
+      R.phase = 'done';
+      var p = R.players[0];
+      var key = 'best' + R.soloMode + R.table;
+      var best = sget(key, 0) | 0;
+      var val = R.soloMode === 1 ? p.right : Math.round(p.right / Math.max(1, p.done) * 100);
+      var rec = val > best;
+      if (rec) sset(key, val);
+      sset('solved', (sget('solved', 0) | 0) + p.right);
+      sndEnd(p.right >= p.done * 0.8);
+      var tricky = trickyOf(p);
+      showOverlay((R.soloMode ? 'Race · ' : 'Practice · ') + tableName(R.table),
+        val === 100 && R.soloMode === 0 ? 'Full marks!' : R.soloMode === 1 ? "Time's up!" : 'Page complete',
+        (R.soloMode === 1 ? p.right + ' correct in 60 s' : val + '% correct') +
+        ' · ' + p.right + '/' + p.done + ' right · best streak ' + p.bestStreak + '.' +
+        (rec && best > 0 ? ' New record!' : ' Best: ' + Math.max(best, val) + (R.soloMode ? '' : '%') + '.') +
+        (tricky ? ' Practise: ' + tricky + '.' : ''),
+        R.soloMode ? 'Race again' : 'New page', startSolo);
+    } else if (R.mode === 'cpu') {
+      R.phase = 'done';
+      var me = R.players[0], c = R.cpu;
+      var win = compare(finOf(me), finOf(c));
+      if (win > 0) sset('wins', (sget('wins', 0) | 0) + 1);
+      sset('solved', (sget('solved', 0) | 0) + me.right);
+      sndEnd(win >= 0);
+      var tricky2 = trickyOf(me);
+      showOverlay('vs Computer · ' + LEVEL_NAMES[level] + ' · ' + tableName(R.table),
+        win > 0 ? 'You win! 🏆' : win < 0 ? 'The bot wins' : "It's a tie!",
+        'You: ' + statsLine(me) + '. Bot: ' + statsLine(c) + '.' +
+        (tricky2 ? ' Practise: ' + tricky2 + '.' : ''),
+        'Race again', startCpu);
+    } else if (R.mode === 'duo') {
+      R.phase = 'done';
+      var p1 = R.players[0], p2 = R.players[1];
+      var w = compare(finOf(p1), finOf(p2));
+      sset('solved', (sget('solved', 0) | 0) + p1.right + p2.right);
+      sndEnd(true);
+      showOverlay('2 players · ' + tableName(R.table),
+        w === 0 ? "It's a tie!" : 'Player ' + (w > 0 ? 1 : 2) + ' wins! 🏆',
+        'Player 1: ' + statsLine(p1) + '. Player 2: ' + statsLine(p2) + '.',
+        'Race again', startDuo);
+    } else if (R.mode === 'online') {
+      R.phase = 'wait';
+      var mine = R.players[0];
+      R.myFin = finOf(mine);
+      resultEl.textContent = "Time's up! You got " + mine.right + ' right — waiting for the final result…';
+      if (net && !R.finSent) {
+        R.finSent = true;
+        net.event('fin', R.myFin);
+      }
+      if (room && room.isHost) hostMaybeResult();
+    }
+  }
+
+  /* ---------- pause ---------- */
+  function togglePause() {
+    if (!R) return;
+    if (!overlay.classList.contains('hidden')) {
+      if (paused) resumeRun();
+      return;
+    }
+    if (R.mode === 'online') {
+      showOverlay('Online race', 'Paused view',
+        'The clock keeps running online — your rival is still answering!',
+        'Back to the race', function () { overlay.classList.add('hidden'); });
+      return;
+    }
+    paused = true;
+    R.pauseStart = performance.now();
+    var p = R.players[0];
+    showOverlay('Paused', 'Take a breath',
+      (isRace()
+        ? 'The clock is frozen at ' + Math.ceil(Math.max(0, ROUND_MS - elapsed()) / 1000) + 's. '
+        : 'Question ' + Math.min(p.done + 1, PRACTICE_Q) + ' of ' + PRACTICE_Q + '. ') +
+      p.right + ' correct so far. Resume when you are ready.',
+      'Resume', resumeRun);
+  }
+  function resumeRun() {
+    if (!paused) { overlay.classList.add('hidden'); return; }
+    paused = false;
+    if (R) R.pausedTotal += performance.now() - R.pauseStart;
+    overlay.classList.add('hidden');
+  }
+  $('btn-pause').addEventListener('click', togglePause);
+
+  /* ---------- online ---------- */
+  function leaveOnline() {
+    if (net) { try { net.destroy(); } catch (e) {} net = null; }
+    if (room) { try { room.leave(); } catch (e) {} room = null; }
+  }
+  function myVelocity() {
+    if (!R || R.phase !== 'run') return 0;
+    var now = elapsed();
+    var w = R.velWindow;
+    while (w.length && now - w[0][0] > 4000) w.shift();
+    if (w.length < 2) return 0;
+    var dt = (now - w[0][0]) / 1000;
+    return dt > 0.4 ? (R.players[0].right - w[0][1]) / dt : 0;
+  }
+  function startOnline(r) {
+    room = r;
+    newRun('online', table, 0);
+    showStage('Online · ' + tableName(table), true, '● You', '■ Rival');
+    resultEl.textContent = 'Connected! Setting up the race…';
+    hintEl.textContent = 'Same questions as your rival. Most right in 60 seconds wins!';
+    net = window.PewPlayNet.create(room, {
+      rate: 20, rateRelay: 10,
+      pingEl: pingEl,
+      getState: function () {
+        var p = R ? R.players[0] : null;
+        return p ? { r: p.right, w: p.wrong, v: Math.round(myVelocity() * 100) / 100 }
+                 : { r: 0, w: 0, v: 0 };
+      },
+      onState: function (p, age) {
+        if (!R || !p) return;
+        R.rivalRight = Math.max(R.rivalRight, p.r | 0);
+        R.rivalWrong = Math.max(R.rivalWrong, p.w | 0);
+        R.rivalVel = p.v || 0;
+        R.rivalAge = age;
+        R.rivalAt = performance.now();
+        if (R.waitShown) { R.waitShown = false; overlay.classList.add('hidden'); }
+      },
+      onEvent: onNetEvent
+    });
+    net.probe('p0', function () { return [room && room.isHost ? R.players[0].right : R.rivalShown, 0]; });
+    net.probe('p1', function () { return [room && room.isHost ? R.rivalShown : R.players[0].right, 0]; });
+    net.probe('ball', function () { return [room && room.isHost ? R.players[0].right : R.rivalShown, 0]; });
+    room.on('player-left', function () {
+      if (R && R.mode === 'online' && !R.resultShown) {
+        R.phase = 'done';
+        showOverlay('Online race', 'Your rival left', 'The match ended early. Head back and find a new rival!',
+          'Main menu', openMenu);
+      }
+    });
+    room.on('closed', function () {
+      if (R && R.mode === 'online' && !R.resultShown) {
+        R.phase = 'done';
+        showOverlay('Online race', 'Match closed', 'The host closed the match.',
+          'Main menu', openMenu);
+      }
+    });
+    if (room.isHost) setTimeout(function () { hostSetup(); }, 500);
+  }
+  function hostSetup() {
+    if (!room || !room.isHost || !R) return;
+    var seed = (Math.random() * 0x7fffffff) | 0;
+    R.againMe = R.againPeer = false;
+    setupRaceOnline(table, seed);
+    net.event('setup', { table: table, seed: seed });
+    setTimeout(function () { if (R && R.phase === 'count' && !R.goSent) hostGo(); }, 2500);
+  }
+  function setupRaceOnline(tableIdx, seed) {
+    var keepAgain = R && { me: R.againMe, peer: R.againPeer };
+    newRun('online', tableIdx, seed);
+    if (keepAgain) { R.againMe = keepAgain.me; R.againPeer = keepAgain.peer; }
+    showStage('Online · ' + tableName(tableIdx), true, '● You', '■ Rival');
+    resultEl.textContent = 'Get ready…';
+    drawLanes();
+  }
+  function hostGo() {
+    if (!R || R.goSent) return;
+    R.goSent = true;
+    net.event('go', {});
+    countdown(3000, beginRun);
+  }
+  function onNetEvent(type, d, age) {
+    if (!R || R.mode !== 'online') return;
+    if (type === 'setup' && room && !room.isHost) {
+      setupRaceOnline(d.table | 0, d.seed | 0);
+      net.event('ack', {});
+    } else if (type === 'ack' && room && room.isHost) {
+      hostGo();
+    } else if (type === 'go' && room && !room.isHost) {
+      countdown(Math.max(600, 3000 - age), beginRun);
+    } else if (type === 'fin') {
+      R.oppFin = d;
+      if (room && room.isHost) hostMaybeResult();
+    } else if (type === 'result') {
+      showOnlineResult(d);
+    } else if (type === 'again') {
+      R.againPeer = true;
+      if (room && room.isHost && R.againMe) hostSetup();
+      else if (R.resultShown) resultEl.textContent = 'Your rival wants a rematch!';
+    }
+  }
+  function hostMaybeResult() {
+    if (!room || !room.isHost || !R || R.resultShown) return;
+    var mine = R.myFin, opp = R.oppFin;
+    if (mine && opp) {
+      var cmp = compare(mine, opp);
+      var res = { win: cmp === 0 ? -1 : cmp > 0 ? 0 : 1, fins: [mine, opp] };
+      net.event('result', res);
+      showOnlineResult(res);
+    } else if ((mine || opp) && !R.graceTimer) {
+      R.graceTimer = setTimeout(function () {
+        if (!R || R.resultShown) return;
+        var m2 = R.myFin, o2 = R.oppFin;
+        var cmp2 = m2 && o2 ? compare(m2, o2) : m2 ? 1 : -1;
+        var res2 = {
+          win: cmp2 === 0 ? -1 : cmp2 > 0 ? 0 : 1,
+          fins: [m2 || { r: -1, w: 0, bs: 0 }, o2 || { r: -1, w: 0, bs: 0 }]
+        };
+        net.event('result', res2);
+        showOnlineResult(res2);
+      }, 6000);
+    }
+  }
+  function showOnlineResult(res) {
+    if (!R || R.resultShown) return;
+    R.resultShown = true;
+    if (R.graceTimer) { clearTimeout(R.graceTimer); R.graceTimer = 0; }
+    var mySlot = room && room.isHost ? 0 : 1;
+    var win = res.win === mySlot, tie = res.win === -1;
+    R.phase = 'done';
+    if (win) sset('wins', (sget('wins', 0) | 0) + 1);
+    sset('solved', (sget('solved', 0) | 0) + R.players[0].right);
+    sndEnd(win || tie);
+    function line(slot, label) {
+      var f = res.fins[slot];
+      return f.r < 0 ? label + ': did not finish'
+        : label + ': ' + f.r + ' correct · ' +
+          Math.round((f.r + f.w ? f.r / (f.r + f.w) : 1) * 100) + '% accuracy · best streak ' + (f.bs || 0);
+    }
+    var tricky = trickyOf(R.players[0]);
+    showOverlay('Online · ' + tableName(R.table),
+      tie ? "It's a tie!" : win ? 'You win! 🏆' : 'Your rival wins',
+      line(mySlot, 'You') + '. ' + line(1 - mySlot, 'Rival') + '.' +
+      (tricky ? ' Practise: ' + tricky + '.' : ''),
+      'Rematch', function () {
+        R.againMe = true;
+        ovPrimary.textContent = 'Waiting for rival…';
+        if (net) net.event('again', {});
+        if (room && room.isHost && R.againPeer) hostSetup();
+      });
+  }
+
+  /* ---------- main loop ---------- */
+  var lastFrame = performance.now();
+  function frame(now) {
+    requestAnimationFrame(frame);
+    var dt = Math.min(0.1, (now - lastFrame) / 1000);
+    lastFrame = now;
+    if (net && R && R.mode === 'online') net.frame(dt);
+    if (!R || paused) return;
+    if (R.phase !== 'run' && R.phase !== 'wait') return;
+    var ms = elapsed();
+    if (R.phase === 'run') {
+      R.players.forEach(function (p) {
+        if (p.fb && ms >= p.fbUntil) advance(p);
+        else if (p.starUntil && ms >= p.starUntil) { p.starUntil = 0; showPlayer(p); }
+      });
+      if (!R || R.phase !== 'run') return;   /* practice may have finished */
+      if (ms - R.lastSample >= 250) {
+        R.lastSample = ms;
+        R.velWindow.push([ms, R.players[0].right]);
+      }
+      if (R.mode === 'cpu' && R.cpu) cpuStep(ms);
+    }
+    if (R.mode === 'online') {
+      var age = R.rivalAge + (R.rivalAt ? now - R.rivalAt : 0);
+      var shown = net ? net.extrapolate(R.rivalRight, R.rivalVel, age, 100) : R.rivalRight;
+      R.rivalShown = Math.max(R.rivalShown, shown);
+      var silence = net ? net.silence() : 0;
+      if (silence > 15000 && !R.resultShown && R.phase !== 'done') {
+        R.phase = 'done';
+        showOverlay('Online race', 'Connection lost', 'No word from your rival for 15 seconds, so the match ended.',
+          'Main menu', openMenu);
+      } else if (silence > 4000 && !R.resultShown && !R.waitShown && R.phase === 'run') {
+        R.waitShown = true;
+        showOverlay('Online race', 'Waiting for your rival…',
+          'The connection went quiet. The clock is still running.',
+          'Keep waiting', function () { R.waitShown = false; overlay.classList.add('hidden'); });
+      }
+    }
+    drawLanes();
+    updateHud();
+    if (R.phase === 'run' && isRace() && ms >= ROUND_MS) finishRun();
+  }
+  requestAnimationFrame(frame);
+
+  /* ---------- demo positions for screenshots ---------- */
+  function demoHistory(p) {
+    p.history = [[3, 4], [6, 7], [8, 9], [5, 12]].map(function (ab) {
+      return { a: ab[0], b: ab[1], ans: ab[0] * ab[1], typed: String(ab[0] * ab[1]), ok: true };
     });
   }
-  function draw(ctx, W, H) {
-    if (!G) prep();
-    layout(); desk(ctx); notebook(ctx); keypad(ctx);
-    if (mode === 1) { const f = clamp(G.time / 60, 0, 1); ctx.fillStyle = 'rgba(0,0,0,.35)'; ctx.fillRect(0, 0, W, 6); ctx.fillStyle = f < 0.2 ? '#e0533d' : '#f2c230'; ctx.fillRect(0, 0, W * f, 6); }
-    PP.text(`${G.right} correct`, 16, 26, 15, '#fff6e0', 'left', 850);
-  }
-
-  // ── INPUT ───────────────────────────────────────
-  function press(k) {
-    G.pressKey = k; G.pressT = PP.time;
-    if (k === '⌫') back(); else if (k === 'OK') submit(); else type(k);
-  }
-  function pointerDown(p) {
-    if (!G || frozen || auto) return;
-    if (G.fb && !G.fb.ok) { G.fbT = Math.min(G.fbT, 0.05); return; }
-    for (const b of keys) if (p.x >= b.x && p.x <= b.x + b.w && p.y >= b.y && p.y <= b.y + b.h) return press(b.k);
-  }
-  function keyDown(code, e) {
-    if (!G || frozen || auto) return;
-    if (/^(Digit|Numpad)[0-9]$/.test(code)) press(code.slice(-1));
-    else if (code === 'Backspace') press('⌫');
-    else if (code === 'Enter' || code === 'NumpadEnter') { if (G.fb) G.fbT = 0; else press('OK'); }
-    void e;
-  }
-
   function demo(n) {
-    table = n === 2 ? 6 : 0; mode = n === 3 ? 1 : 0; start(); frozen = true;
-    const hist = [[3, 4, '12'], [6, 7, '42'], [8, 9, '72'], [5, 12, '60']].map(([a, b, t]) => ({ a, b, ans: a * b, typed: t, ok: true }));
-    if (n === 1) { G.q = { a: 7, b: 8, ans: 56 }; G.typed = '5'; G.history = hist; G.done = 6; G.right = 6; G.streak = 6; }
-    else if (n === 2) { G.q = { a: 7, b: 6, ans: 42 }; G.typed = '48'; G.fb = { ok: false }; G.done = 9; G.right = 7; G.history = hist; }
-    else { G.q = { a: 9, b: 4, ans: 36 }; G.typed = '36'; G.fb = { ok: true }; G.time = 23; G.right = 27; G.done = 28; G.streak = 10; G.history = hist; G.stars = [{ t: 0.5 }]; }
-  }
-  function icon(c, S) {
-    c.fillStyle = '#fbfaf4'; c.fillRect(0, 0, S, S);
-    c.strokeStyle = 'rgba(80,130,190,.35)'; for (let k = S / 8; k < S; k += S / 8) { c.beginPath(); c.moveTo(k, 0); c.lineTo(k, S); c.moveTo(0, k); c.lineTo(S, k); c.stroke(); }
-    c.font = `700 ${S * 0.34}px ${HAND}`; c.fillStyle = '#1d3a8a'; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText('7×8', S / 2, S * 0.4);
-    c.fillStyle = '#c0281e'; c.font = `700 ${S * 0.26}px ${HAND}`; c.fillText('=56', S / 2, S * 0.72);
+    if (n === 1) {
+      soloMode = 0;
+      newRun('solo', 0, 0);
+      showStage('Practice · Mixed tables', false);
+      var p = R.players[0];
+      demoHistory(p);
+      p.q = { a: 7, b: 6, ans: 42 }; p.typed = '48';
+      p.done = 9; p.right = 7; p.wrong = 2; p.bestStreak = 6;
+      p.fb = { ok: false };
+      showPlayer(p);
+      R.frozen = 30000;
+    } else if (n === 2) {
+      newRun('cpu', 0, 12345);
+      showStage('vs Computer · Normal · Mixed tables', true, '● You', '■ Bot Normal');
+      var me = R.players[0];
+      demoHistory(me);
+      me.idx = 16; me.done = 16; me.right = 15; me.wrong = 1; me.streak = 9; me.bestStreak = 9;
+      nextQuestion(me);
+      me.typed = String(me.q.ans).slice(0, 1);
+      showPlayer(me);
+      R.cpu.right = 13; R.cpu.wrong = 2; R.cpu.bestStreak = 7;
+      R.frozen = 38000;
+      drawLanes();
+    } else {
+      newRun('duo', 0, 999);
+      showStage('2 players · Mixed tables', true, '● Player 1', '■ Player 2');
+      R.players[0].idx = 9; R.players[0].done = 9; R.players[0].right = 8; R.players[0].wrong = 1; R.players[0].streak = 5; R.players[0].bestStreak = 5;
+      R.players[1].idx = 8; R.players[1].done = 9; R.players[1].right = 7; R.players[1].wrong = 2; R.players[1].bestStreak = 4;
+      nextQuestion(R.players[0]);
+      nextQuestion(R.players[1]);
+      R.frozen = 30000;
+      drawLanes();
+    }
+    R.phase = 'demo';
+    updateHud();
   }
 
-  PP.run({
-    id: GAME_ID,
-    title: 'Times Tables',
-    intro: 'Practise multiplication on a squared-paper notebook.\nType the answer on the calculator keys; mistakes are drawn as rows of dots so you can see why.',
-    stats: () => [{ label: 'Best', value: mode === 1 ? store.get(`best1${table}`, 0) : `${store.get(`best0${table}`, 0)}%`, hi: true }, { label: 'Solved', value: store.get('solved', 0) }],
-    choices: () => [
-      { label: 'Mode', style: 'cards', value: mode, onChange: i => { mode = i; PP.showMain(); }, options: [{ label: 'Practice', desc: '20 questions, take your time' }, { label: 'Race', desc: 'As many as you can in 60 seconds' }] },
-      { label: 'Table', options: TABLES, value: table, onChange: i => { table = i; PP.showMain(); } },
-    ],
-    playLabel: 'Open the notebook',
-    pauseText: () => `${G.right} correct so far`,
-    init() { table = store.get('table', 0); mode = store.get('mode', 0); },
-    start() { auto = false; frozen = false; store.set('table', table); store.set('mode', mode); start(); },
-    update, draw, pointerDown, keyDown, demo, icon,
+  /* ---------- start screen wiring ---------- */
+  var tableSeg = $('table-seg');
+  TABLES.forEach(function (label, i) {
+    var b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'seg-btn tbl';
+    b.dataset.table = i;
+    b.textContent = label;
+    b.setAttribute('aria-label', i ? 'Table of ' + label : 'Mixed tables');
+    b.addEventListener('click', function () { table = i; sset('table', table); syncSegs(); updateRecord(); });
+    tableSeg.appendChild(b);
   });
+  function syncSegs() {
+    document.querySelectorAll('.seg-btn.tbl').forEach(function (b) {
+      b.setAttribute('aria-pressed', String(+b.dataset.table === table));
+    });
+    document.querySelectorAll('.seg-btn.solo-mode').forEach(function (b) {
+      b.setAttribute('aria-pressed', String(+b.dataset.mode === soloMode));
+    });
+    document.querySelectorAll('.seg-btn.lvl').forEach(function (b) {
+      b.setAttribute('aria-pressed', String(+b.dataset.level === level));
+    });
+  }
+  document.querySelectorAll('.seg-btn.solo-mode').forEach(function (b) {
+    b.addEventListener('click', function () { soloMode = +b.dataset.mode; sset('mode', soloMode); syncSegs(); });
+  });
+  document.querySelectorAll('.seg-btn.lvl').forEach(function (b) {
+    b.addEventListener('click', function () { level = +b.dataset.level; sset('level', level); syncSegs(); });
+  });
+  $('btn-solo').addEventListener('click', startSolo);
+  $('btn-cpu').addEventListener('click', startCpu);
+  $('btn-duo').addEventListener('click', startDuo);
+  $('btn-online').addEventListener('click', function () {
+    if (!window.PewPlayLobby) return;
+    window.PewPlayLobby.open({
+      game: 'times-tables', max: 2, title: 'Play online', gameTitle: 'Times Tables',
+      onReady: startOnline, onCancel: openMenu
+    });
+  });
+  var soundBtn = $('btn-sound');
+  function syncSound() {
+    soundBtn.setAttribute('aria-pressed', String(!muted));
+    soundBtn.setAttribute('aria-label', muted ? 'Sound off' : 'Sound on');
+  }
+  function toggleSound() {
+    muted = !muted;
+    sset('muted', muted);
+    syncSound();
+    if (!muted) sndGood();
+  }
+  soundBtn.addEventListener('click', toggleSound);
+
+  document.addEventListener('visibilitychange', function () {
+    if (document.hidden && R && R.phase === 'run' && R.mode !== 'online' && !paused) togglePause();
+  });
+  window.addEventListener('pagehide', function () { if (room) { try { room.leave(); } catch (e) {} } });
+  window.addEventListener('resize', drawLanes);
+
+  syncSegs();
+  syncSound();
+  updateRecord();
+  var demoMatch = /[?&]demo=([123])/.exec(location.search);
+  if (demoMatch) demo(+demoMatch[1]);
 })();
