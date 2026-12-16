@@ -1,12 +1,12 @@
 {
   "$schema": "https://raw.githubusercontent.com/pewplay/pewplay/main/schema/game.schema.json",
   "title": "Times Tables",
-  "description": "Practise multiplication tables from 2 to 12 on a squared-paper notebook, race the clock, a friend or the computer. Free maths game in your browser.",
-  "about": "Times Tables is a friendly multiplication trainer laid out on a school desk. Each question is written in blue pen on a squared-paper notebook, and you type the answer on the chunky keys of an old calculator. The answer is checked as soon as you have typed enough digits, so a good rhythm comes quickly.\n\nWhen you get one wrong, the notebook does not just show the right number. It crosses out your answer, writes the correction in red and draws the multiplication as rows of dots, so seven times six really looks like seven rows of six. Every five right answers in a row earns a gold star.\n\nChoose a single table from 2 to 12 or mix them all. Practice mode gives you twenty questions with no clock, and the final screen lists the facts that tripped you up. Race mode gives you sixty seconds to answer as many as you can, and your best scores are saved for every table.\n\nYou can also race for sixty seconds against the computer, against a second player on the same screen, or online against a friend. Both racers get exactly the same questions in the same order, and whoever gets the most right wins.",
-  "howToPlay": "Read the multiplication in the notebook and type the answer on the calculator keys. It is checked automatically once you type enough digits. Practice has twenty questions; races last sixty seconds on the same questions for both players.",
+  "description": "Practise multiplication tables from 2 to 12 on a squared-paper notebook on the classroom desk, race the clock, a friend or the computer. Free maths game in your browser.",
+  "about": "Times Tables is a friendly multiplication trainer on a classroom desk in front of a green chalkboard. Each question is written in blue pen on a squared-paper notebook, and you type the answer on the chunky keys of an old calculator. The answer is checked as soon as you have typed enough digits, so a good rhythm comes quickly. The mode sits at the top left and the clock (or question number) and your score sit big at the top centre.\n\nWhen you get one wrong, the notebook does not just show the right number. It crosses out your answer, writes the correction in red and draws the multiplication as rows of dots, so seven times six really looks like seven rows of six. Every five right answers in a row earns a gold star.\n\nChoose a single table from 2 to 12 or mix them all. Practice mode gives you twenty questions with no clock, and the final screen lists the facts that tripped you up. Race mode gives you sixty seconds to answer as many as you can, and your best scores are saved for every table.\n\nYou can also race for sixty seconds against the computer, against a second player on the same screen, or online against a friend. Both racers get exactly the same questions in the same order, and whoever gets the most right wins. Online, a small ping readout sits at the bottom left. The red button at the top right switches fullscreen on and off from inside the game, in the menu too, so you can always get back out.",
+  "howToPlay": "Read the multiplication in the notebook and type the answer on the calculator keys. It is checked automatically once you type enough digits. Practice has twenty questions; races last sixty seconds on the same questions for both players. The clock and score are big at the top centre.",
   "controls": [
     {
-      "input": "Tap the keys",
+      "input": "Tap the calculator keys",
       "action": "Type the answer"
     },
     {
@@ -22,8 +22,16 @@
       "action": "Confirm early, or move on after a correction"
     },
     {
+      "input": "Red button, top right",
+      "action": "Fullscreen on/off, also from the menu"
+    },
+    {
       "input": "Esc / P",
-      "action": "Pause"
+      "action": "Pause (in fullscreen, Esc leaves fullscreen)"
+    },
+    {
+      "input": "M",
+      "action": "Sound on/off"
     }
   ],
   "tips": [
@@ -31,7 +39,9 @@
     "Swap the numbers if it helps: 8 × 3 is the same as 3 × 8.",
     "Look at the dot pictures after a mistake: they show why the answer works.",
     "The end screen lists the facts to practise next.",
-    "In a race, accuracy breaks a tie — one careful answer beats two guesses."
+    "In a race, accuracy breaks a tie — one careful answer beats two guesses.",
+    "Online, the small ping at the bottom left shows how fast your connection is.",
+    "On a phone, tap the red button top right for fullscreen; tap it again to come back out."
   ],
   "faq": [
     {
@@ -48,11 +58,15 @@
     },
     {
       "question": "Can I race a friend online?",
-      "answer": "Yes. Choose Online, share the room code or use quick match: both players answer the same questions for sixty seconds and the most right answers wins."
+      "answer": "Yes. Choose Online, share the room code or use quick match: both players answer the same questions for sixty seconds and the most right answers wins. A small ping readout at the bottom left shows your connection speed."
     },
     {
       "question": "Can two people play on the same device?",
       "answer": "Yes. The 2 players mode splits the screen with a notebook and calculator each, on the same questions."
+    },
+    {
+      "question": "How do I use fullscreen?",
+      "answer": "Tap the red button at the top right: it works in the menu and during the game, and tapping it again (or pressing Esc) leaves fullscreen. On iPhone, where Safari does not offer element fullscreen, the button is hidden."
     }
   ],
   "category": "Educational",
