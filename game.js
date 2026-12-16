@@ -44,7 +44,8 @@
   /* ---------- dom ---------- */
   function $(id) { return document.getElementById(id); }
   var hud = $('hud'), stage = $('stage'), startScr = $('start'), overlay = $('overlay');
-  var hudMode = $('hud-mode'), hudTime = $('hud-time'), hudScore = $('hud-score'), pingEl = $('ping');
+  var hudMode = $('hud-mode'), hudSub = $('hud-sub'), hudTime = $('hud-time'), hudScore = $('hud-score');
+  var pingEl = $('ping'), pingMs = $('ping-ms'), btnFs = $('btn-fullscreen');
   var track = $('track'), boardsEl = $('boards'), resultEl = $('result'), hintEl = $('hint');
   var timefill = $('timefill'), countdownEl = $('countdown');
   var runnerYou = $('runner-you'), runnerRival = $('runner-rival');
@@ -251,7 +252,10 @@
     overlay.classList.add('hidden');
     stage.classList.remove('hidden');
     hud.classList.remove('hidden');
+    $('btn-pause').classList.remove('hidden');
     hudMode.textContent = modeLabel;
+    hudSub.textContent = race ? 'Same questions · 60 seconds · most right wins'
+      : '20 questions · no clock · dots explain mistakes';
     track.classList.toggle('hidden', !race);
     timefill.parentElement.classList.toggle('hidden', !(R && isRace()));
     if (race) { nameYou.textContent = youLabel; nameRival.textContent = rivalLabel; }
@@ -263,6 +267,8 @@
     R = null;
     stage.classList.add('hidden');
     hud.classList.add('hidden');
+    pingEl.classList.add('hidden');
+    $('btn-pause').classList.add('hidden');
     overlay.classList.add('hidden');
     startScr.classList.remove('hidden');
     updateRecord();
@@ -351,8 +357,8 @@
     newRun('solo', table, 0);
     showStage((soloMode ? 'Race · ' : 'Practice · ') + tableName(table), false);
     hintEl.textContent = soloMode
-      ? 'As many as you can in 60 seconds. Enter confirms early, Esc pauses.'
-      : 'Twenty questions, no clock. A mistake is drawn as rows of dots.';
+      ? 'As many as you can in 60 seconds. Enter confirms early, Esc pauses, red button is fullscreen.'
+      : 'Twenty questions, no clock. A mistake is drawn as rows of dots. Red button top-right is fullscreen.';
     beginRun();
   }
   function startCpu() {
@@ -429,6 +435,7 @@
     nextQuestion(p);
   }
   document.addEventListener('keydown', function (e) {
+    if (e.key === 'Escape' && fsElement()) return; /* Esc leaves fullscreen, no pause */
     if (e.key === 'Escape' || e.code === 'KeyP') {
       if (R && (R.phase === 'run' || R.phase === 'count')) { togglePause(); e.preventDefault(); }
       return;
@@ -514,6 +521,14 @@
       var p0 = R.players[0];
       hudTime.textContent = Math.min(p0.done + 1, PRACTICE_Q) + ' / ' + PRACTICE_Q;
       hudTime.classList.remove('low');
+    }
+    /* mini ping bottom-left, online only, short text */
+    var showPing = R.mode === 'online' && net && net.stats;
+    pingEl.classList.toggle('hidden', !showPing);
+    if (showPing) {
+      var ms = net.stats().rtt;
+      pingMs.textContent = (ms == null ? '–' : ms) + ' ms';
+      pingEl.className = ms == null || ms <= 100 ? '' : ms <= 200 ? 'warn' : 'bad';
     }
     var p = R.players[0];
     hudScore.textContent = R.mode === 'duo'
@@ -645,7 +660,6 @@
     hintEl.textContent = 'Same questions as your rival. Most right in 60 seconds wins!';
     net = window.PewPlayNet.create(room, {
       rate: 20, rateRelay: 10,
-      pingEl: pingEl,
       getState: function () {
         var p = R ? R.players[0] : null;
         return p ? { r: p.right, w: p.wrong, v: Math.round(myVelocity() * 100) / 100 }
@@ -901,6 +915,32 @@
       onReady: startOnline, onCancel: openMenu
     });
   });
+  /* fullscreen: red button inside the game, menu included.
+     iPhone Safari has no element fullscreen: the button stays hidden.
+     If the request is refused (iframe without allowfullscreen) it hides. */
+  function fsElement() { return document.fullscreenElement || document.webkitFullscreenElement || null; }
+  function fsSupported() {
+    var el = document.documentElement;
+    return !!((document.fullscreenEnabled || document.webkitFullscreenEnabled) &&
+              (el.requestFullscreen || el.webkitRequestFullscreen));
+  }
+  function syncFs() { btnFs.setAttribute('aria-label', fsElement() ? 'Exit fullscreen' : 'Enter fullscreen'); }
+  if (!fsSupported()) btnFs.classList.add('hidden');
+  document.addEventListener('fullscreenchange', syncFs);
+  document.addEventListener('webkitfullscreenchange', syncFs);
+  btnFs.addEventListener('click', function () {
+    try {
+      var pr;
+      if (fsElement()) pr = document.exitFullscreen ? document.exitFullscreen() : document.webkitExitFullscreen();
+      else {
+        var el = document.documentElement;
+        pr = el.requestFullscreen ? el.requestFullscreen() : el.webkitRequestFullscreen();
+      }
+      if (pr && pr.catch) pr.catch(function () { btnFs.classList.add('hidden'); });
+      btnFs.blur();
+    } catch (err) { btnFs.classList.add('hidden'); }
+  });
+
   var soundBtn = $('btn-sound');
   function syncSound() {
     soundBtn.setAttribute('aria-pressed', String(!muted));
