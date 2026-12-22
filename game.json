@@ -1,9 +1,10 @@
 {
   "$schema": "https://raw.githubusercontent.com/pewplay/pewplay/main/schema/game.schema.json",
   "title": "Times Tables",
-  "description": "Practise multiplication tables from 2 to 12 on a squared-paper notebook on the classroom desk, race the clock, a friend or the computer. Free maths game in your browser.",
-  "about": "Times Tables is a friendly multiplication trainer on a classroom desk in front of a green chalkboard. Each question is written in blue pen on a squared-paper notebook, and you type the answer on the chunky keys of an old calculator. The answer is checked as soon as you have typed enough digits, so a good rhythm comes quickly. The mode sits at the top left and the clock (or question number) and your score sit big at the top centre.\n\nWhen you get one wrong, the notebook does not just show the right number. It crosses out your answer, writes the correction in red and draws the multiplication as rows of dots, so seven times six really looks like seven rows of six. Every five right answers in a row earns a gold star.\n\nChoose a single table from 2 to 12 or mix them all. Practice mode gives you twenty questions with no clock, and the final screen lists the facts that tripped you up. Race mode gives you sixty seconds to answer as many as you can, and your best scores are saved for every table.\n\nYou can also race for sixty seconds against the computer, against a second player on the same screen, or online against a friend. Both racers get exactly the same questions in the same order, and whoever gets the most right wins. Online, a small ping readout sits at the bottom left. The red button at the top right switches fullscreen on and off from inside the game, in the menu too, so you can always get back out.",
-  "howToPlay": "Read the multiplication in the notebook and type the answer on the calculator keys. It is checked automatically once you type enough digits. Practice has twenty questions; races last sixty seconds on the same questions for both players. The clock and score are big at the top centre.",
+  "seoTitle": "Times Tables: Free Multiplication Game Online",
+  "description": "Times Tables is a free online maths game: practise multiplication from 2 to 12, then race the clock, the computer or a friend.",
+  "about": "Times Tables is a friendly multiplication trainer on a classroom desk in front of a green chalkboard. Each question is written in blue pen on a squared-paper notebook, and you type the answer on the chunky keys of an old calculator. The answer is checked as soon as you have typed enough digits, so a good rhythm comes quickly. The mode sits at the top left and the clock (or question number) and your score sit big at the top centre.\n\nWhen you get one wrong, the notebook does not just show the right number. It crosses out your answer, writes the correction in red and draws the multiplication as rows of dots, so seven times six really looks like seven rows of six. Every five right answers in a row earns a gold star.\n\nChoose a single table from 2 to 12 or mix them all. Practice mode gives you twenty questions with no clock, and the final screen lists the facts that tripped you up. Race mode gives you sixty seconds to answer as many as you can, and your best scores are saved for every table.\n\nYou can also race for sixty seconds against the computer, against a second player on the same screen, or online against a friend. Both racers get exactly the same questions in the same order, and whoever gets the most right wins.",
+  "howToPlay": "Times Tables helps you practise multiplication by typing the answer to each question. Read the sum in the notebook and tap the calculator keys or use your keyboard. The answer is checked once you have typed enough digits. After a mistake, you see the correction and the sum drawn as rows of dots. Five right answers in a row earn a gold star.\n\nChoose one table from 2 to 12 or mix them all. Practice has twenty questions with no clock and lists the facts you missed. Race mode gives you sixty seconds and saves your best scores. You can also race the computer, a second player on the same screen or a friend online, with identical questions, and the most correct answers wins.",
   "controls": [
     {
       "input": "Tap the calculator keys",
@@ -39,11 +40,13 @@
     "Swap the numbers if it helps: 8 × 3 is the same as 3 × 8.",
     "Look at the dot pictures after a mistake: they show why the answer works.",
     "The end screen lists the facts to practise next.",
-    "In a race, accuracy breaks a tie — one careful answer beats two guesses.",
-    "Online, the small ping at the bottom left shows how fast your connection is.",
-    "On a phone, tap the red button top right for fullscreen; tap it again to come back out."
+    "In a race, accuracy breaks a tie — one careful answer beats two guesses."
   ],
   "faq": [
+    {
+      "question": "How can I learn my times tables faster?",
+      "answer": "Practise one table at a time before mixing them, remember that 8 × 3 equals 3 × 8, study the dot pictures after mistakes and revisit the facts listed on the end screen."
+    },
     {
       "question": "Is Times Tables free to play?",
       "answer": "Yes. Times Tables is free and runs in your browser, with no download or account."
@@ -58,7 +61,7 @@
     },
     {
       "question": "Can I race a friend online?",
-      "answer": "Yes. Choose Online, share the room code or use quick match: both players answer the same questions for sixty seconds and the most right answers wins. A small ping readout at the bottom left shows your connection speed."
+      "answer": "Yes. Choose Online, share the room code or use quick match: both players answer the same questions for sixty seconds and the most right answers wins."
     },
     {
       "question": "Can two people play on the same device?",
